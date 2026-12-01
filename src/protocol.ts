@@ -23,6 +23,7 @@ export interface FontDesc {
   slant?: number | null;
   extend?: number | null;
   squeeze?: number | null;
+  /** LuaTeX collection face: one-based; 0/absent selects the first face. */
   subfont?: number | null;
 }
 
