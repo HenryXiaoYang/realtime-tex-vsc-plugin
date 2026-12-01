@@ -27,7 +27,7 @@ import { ExitInfo, RtexProcess } from './rtexProcess';
 import { layoutPdfPath } from './preview/layoutLinks';
 import { caretAt, charAtOffset, clickedChar, glyphTextOf, matchScore, orphanRows, sourceOffset, unitRowsAcross } from './glyphMap';
 import { hitTest, PreviewTarget, spanAt, targetInFragments } from './sourceMap';
-import { explainReasons, Phase, SessionStatus } from './status';
+import { explainReasons, Phase, replacesPreview, SessionStatus } from './status';
 
 export interface Screen {
   screen: ScreenKind | null;
@@ -525,6 +525,14 @@ export class Session implements vscode.Disposable {
           // the span is gone (merged into its neighbour): hide its rows until the next layout
           this.model.applyParagraph(ev.par_id, ev.dl, [], ev.versions.source_revision);
           this.outputEmitter.fire({ kind: 'paragraph', ev });
+          break;
+        }
+        if (!replacesPreview(ev.status)) {
+          // A live compile that failed: keep the last good result on screen instead of
+          // blanking the paragraph. While typing, every intermediate state that does not
+          // parse would otherwise flash the block away and back.
+          this.statusValue.lastFastMs = ev.timing.total_us / 1000;
+          this.setDiagnostics('live', ev.diagnostics);
           break;
         }
         this.statusValue.lastFastMs = ev.timing.total_us / 1000;

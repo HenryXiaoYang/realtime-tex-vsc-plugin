@@ -28,6 +28,17 @@ export interface StatusText {
 
 const fmtMs = (ms: number) => (ms < 10 ? ms.toFixed(1) : Math.round(ms).toString());
 
+/** Whether a fast-path `ParagraphUpdate` may replace what the preview shows for its paragraph.
+ *
+ * A live compile that failed carries no display list, so installing it would blank the
+ * paragraph; while typing, every intermediate state that does not parse would flash the block
+ * away and back. The last good result stays on screen instead, and the error is reported
+ * through the diagnostics and the status bar.
+ */
+export function replacesPreview(status: string): boolean {
+  return status !== 'error';
+}
+
 /** Plain-language explanation of rtex's reasons for routing an edit to the background path. */
 export function explainReasons(reasons: readonly string[]): string {
   if (reasons.length === 0) return 'the change affects more than one paragraph';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describe, explainReasons } from '../src/status';
+import { describe, explainReasons, replacesPreview } from '../src/status';
 import { parseEncFile, parseMapFile } from '../src/type1';
 
 test('status texts', () => {
@@ -25,4 +25,12 @@ test('map and encoding files', () => {
   assert.equal(map.get('ptmro8r')?.slant, 0.167);
   const enc = parseEncFile('% x\n/enc [\n/grave /acute % c\n/circumflex\n] def\n');
   assert.deepEqual(enc, ['grave', 'acute', 'circumflex']);
+});
+
+test('a failed live compile keeps the previous result on screen', () => {
+  // an error carries no display list: installing it would blank the paragraph and flash
+  // the block away and back on every keystroke that does not parse
+  assert.equal(replacesPreview('error'), false);
+  assert.equal(replacesPreview('ok'), true);
+  assert.equal(replacesPreview('removed'), true); // handled earlier, by hiding the rows
 });

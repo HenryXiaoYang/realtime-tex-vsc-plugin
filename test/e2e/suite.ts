@@ -172,10 +172,16 @@ async function steps(): Promise<void> {
   }
   step(`a click on a word lands on that character (${probes.length} probes)`);
 
-  // 4. an error shows up in the Problems panel, and goes away when fixed
+  // 4. an error shows up in the Problems panel, and goes away when fixed. A failed live
+  // compile carries no display list: installing it would blank the paragraph, so the block
+  // would flash away and back on every keystroke that does not parse.
+  const rowsBefore = new Map([...s.model.overlays].map(([id, ov]) => [id, ov.fragments.length] as const));
   await insertAfter(main, 'A second paragraph refers', ' \\undefinedmacroxyz{}');
   await waitFor('an error diagnostic', () => vscode.languages.getDiagnostics(main.uri).some((d) => d.severity === vscode.DiagnosticSeverity.Error), 60000);
   step('LaTeX error reported as a diagnostic');
+  const blanked = [...rowsBefore].filter(([id, n]) => n > 0 && (s.model.overlays.get(id)?.fragments.length ?? 0) === 0);
+  if (blanked.length) throw new Error(`the error blanked paragraph(s) ${blanked.map(([id]) => id).join(", ")}: the preview must keep the last good rows`);
+  step('a failed live compile keeps the last good rows');
   await sleep(500);
   await screenshot('3-error.png');
   const ed2 = await vscode.window.showTextDocument(main, vscode.ViewColumn.One);
