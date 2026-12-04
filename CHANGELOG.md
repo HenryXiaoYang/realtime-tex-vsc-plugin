@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A live compile that fails while you type (a half-typed `\frac`) keeps the paragraph's last good result on screen instead of blanking it; the error still shows in the Problems panel and the status bar. Thanks to @dfshfghj (#43, #44).
+- Fonts from TrueType and OpenType collections (`.ttc`, `.otc`, such as many system CJK fonts) are drawn in the preview: the face the document uses is taken out of the collection. Thanks to @dfshfghj (#45, #46).
+- A `standalone` document's edits are explained as waiting for the full compile because the class sizes the page to its content. Needs the next rtex release, which stops restarting the engine on each such edit (engine issue #62, reported by @dfshfghj).
 - The cursor's place in math is shown on the symbol it is on, and a click on a math symbol puts the cursor on the command that prints it: `\alpha`, `\sum`, `\leq` and other symbol commands are matched with the symbols in the preview (read from the fonts' glyph names), and a paragraph that runs onto the next page is matched with its source as a whole, so a repeated equation is no longer taken for its other copy. Reported by @dfshfghj (#41).
 - Images a package writes while the document compiles (ltmermaid diagrams, the svg package's converted files) are drawn in the preview instead of grey placeholders: they are looked up in the build directories too, and an image that was missing is looked for again on the next update. Thanks to @Steve-Li-1998 (#37, #38).
 

@@ -13,6 +13,7 @@ test('status texts', () => {
   assert.equal(describe({ ...base, phase: 'live', convergence: { state: 'Converged' } }).text, 'Up to date');
   assert.match(explainReasons(['paragraph boundaries changed']), /split or merged/);
   assert.equal(explainReasons(['DisallowedEnvironment("tabularx")', 'NoPlacement']), 'the tabularx environment is not supported by live typesetting yet');
+  assert.match(explainReasons(['StandaloneClass']), /standalone class/);
   assert.equal(explainReasons(['math macro \\texttt']), '\\texttt inside math is not supported by live typesetting yet');
   assert.match(explainReasons(['NoPlacement']), /no position/);
   assert.match(explainReasons(['unverified: row 2 differs']), /did not match the last full compile/);

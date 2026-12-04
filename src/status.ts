@@ -53,6 +53,7 @@ export function explainReasons(reasons: readonly string[]): string {
   const macro = /(?:math )?macro (\\\S+)/.exec(r);
   if (macro && !/preamble/i.test(r)) return `${macro[1]}${/math macro/.test(r) ? ' inside math' : ''} is not supported by live typesetting yet`;
   const map: [RegExp, string][] = [
+    [/StandaloneClass/, 'the standalone class sizes the page to its content'],
     [/preamble/i, 'the preamble changed (the engine reloads it)'],
     [/ParagraphBreak|boundar/i, 'paragraphs were split or merged'],
     [/inserts/i, 'footnote text is placed with the page'],
