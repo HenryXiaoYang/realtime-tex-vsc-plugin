@@ -7,6 +7,7 @@ import { fontKey, FontResource, ImageResource } from './fontKey';
 import type { DisplayList, FontDesc } from './protocol';
 import { loadGlyphList, type GlyphList } from './glyphlist';
 import { MapEntry, parseEncFile, parseMapFile, type1Outlines } from './type1';
+import { standaloneSfnt } from './sfnt';
 
 /** Where a relative image name is looked up: the project first (the document's own images), then
  * the directories the engines write to, newest file first. A package that writes a file during
@@ -96,8 +97,8 @@ export class ResourceLoader {
       const file = await this.locate(desc.filename);
       if (!file) return { kind: 'missing', reason: `font file not found: ${desc.filename}` };
       const lower = file.toLowerCase();
-      if (lower.endsWith('.otf') || lower.endsWith('.ttf')) {
-        return { kind: 'sfnt', data: new Uint8Array(await fs.readFile(file)) };
+      if (/\.(otf|ttf|ttc|otc)$/.test(lower)) {
+        return { kind: 'sfnt', data: standaloneSfnt(new Uint8Array(await fs.readFile(file)), desc.subfont) };
       }
       if (lower.endsWith('.pfb') || lower.endsWith('.pfa')) {
         const entry = desc.name ? (await this.map()).get(desc.name) : undefined;
@@ -110,7 +111,7 @@ export class ResourceLoader {
     if (!entry?.fontFile) return { kind: 'missing', reason: `no outline font for ${name} in pdftex.map` };
     const file = await this.locate(entry.fontFile);
     if (!file) return { kind: 'missing', reason: `font file not found: ${entry.fontFile}` };
-    if (/\.(otf|ttf)$/i.test(file)) return { kind: 'missing', reason: `TFM font mapped to OpenType (${entry.fontFile})` };
+    if (/\.(otf|ttf|ttc|otc)$/i.test(file)) return { kind: 'missing', reason: `TFM font mapped to OpenType (${entry.fontFile})` };
     return this.loadType1(file, entry);
   }
 
