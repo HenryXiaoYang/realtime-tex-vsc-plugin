@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- Serve the repository root after npm run build. Run in Chromium with
+     --force-device-scale-factor=1.25; the result is shown in the tab title. -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../media/preview.css">
+<script id="rtex-boot" type="application/json">
+{"workerUrl":"../../dist/pdf.worker.mjs","zoom":"150","follow":false,"invert":false}
+</script>
+<body>
+<script type="module">
+  window.acquireVsCodeApi = () => ({ getState() {}, setState() {}, postMessage() {} });
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+  async function assertPagePixels() {
+    const canvas = document.querySelector('.page canvas');
+    const size = await new Promise(resolve => {
+      const observer = new ResizeObserver(([entry]) => {
+        observer.disconnect();
+        resolve(entry.devicePixelContentBoxSize[0]);
+      });
+      observer.observe(canvas, { box: 'device-pixel-content-box' });
+    });
+    await frame();
+    const painted = document.querySelector('.page canvas');
+    if (painted.width !== size.inlineSize || painted.height !== size.blockSize) {
+      throw Error(`bitmap ${painted.width}×${painted.height}, displayed ${size.inlineSize}×${size.blockSize}`);
+    }
+  }
+
+  try {
+    await import('../../dist/webview.js');
+    const sp = 65536;
+    const dl = { kind: 'page', fonts: {}, flags: {}, lines: [], other: [['r', sp, sp, sp, sp]],
+      page_width: Math.round(597.51 * sp), page_height: Math.round(845.05 * sp) };
+    const layout = { type: 'layout', layoutVersion: 1, pagesTotal: 1, placements: [],
+      keepFromRevision: null, pages: [{ page: 1, exact: true, dl }] };
+    for (let cycle = 0; cycle < 2; cycle++) {
+      window.postMessage(layout, '*');
+      while (!document.querySelector('.page canvas')) await frame();
+      const viewport = document.getElementById('viewport');
+      for (const width of [1492, 1493, 1494, 1495, 1496]) {
+        viewport.style.width = width + 'px';
+        await frame();
+        await frame();
+        await assertPagePixels();
+      }
+      for (const id of ['zoomIn', 'fit', 'zoomOut']) {
+        document.getElementById(id).click();
+        await frame();
+        await frame();
+        await assertPagePixels();
+      }
+      window.postMessage({type: 'reset'}, '*');
+      while (document.querySelector('.page canvas')) await frame();
+    }
+    document.title = 'PASS';
+  } catch (error) {
+    document.title = 'FAIL: ' + error.message;
+  }
+</script>

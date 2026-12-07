@@ -1,5 +1,4 @@
 // Drawing rtex display lists (docs/DISPLAY_LIST.md, "Rendering rules") on a 2D canvas.
-import { FIRST_GLYPH_CHAR, glyphIndexedSfnt } from '../src/sfnt';
 import * as opentype from 'opentype.js';
 import { fontKey, FontResource, ImageResource } from '../src/fontKey';
 import type { DisplayList, FontDesc, ImageInfo, Item, Line } from '../src/protocol';
@@ -50,10 +49,8 @@ function rgb(r: number, g: number, b: number): string | undefined {
   return `rgb(${c(r)},${c(g)},${c(b)})`;
 }
 
-type SfntFont = { kind: 'sfnt'; upem: number; font: opentype.Font; face?: FontFace; paths: Map<number, Path2D | null> };
-
 type LoadedFont =
-  | SfntFont
+  | { kind: 'sfnt'; upem: number; font: opentype.Font; paths: Map<number, Path2D | null> }
   | {
       kind: 'type1';
       upem: number;
@@ -65,30 +62,19 @@ type LoadedFont =
     }
   | { kind: 'missing'; reason: string };
 
-function hasNativeGlyph(font: LoadedFont | undefined, index: number): font is SfntFont & { face: FontFace } {
-  return font?.kind === 'sfnt' && !!font.face && index > 0 && index < font.font.numGlyphs;
-}
-
 export class FontStore {
   private fonts = new Map<string, LoadedFont>();
-
-  private nextFace = 0;
-  onLoaded: () => void = () => undefined;
 
   has(key: string): boolean {
     return this.fonts.has(key);
   }
 
   add(key: string, res: FontResource): void {
-    const previous = this.fonts.get(key);
-    if (previous?.kind === 'sfnt' && previous.face) document.fonts.delete(previous.face);
     if (res.kind === 'sfnt') {
       try {
         const data = res.data;
         const font = opentype.parse(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
-        const entry: SfntFont = { kind: 'sfnt', upem: font.unitsPerEm || 1000, font, paths: new Map() };
-        this.fonts.set(key, entry);
-        void this.loadFace(key, entry, data);
+        this.fonts.set(key, { kind: 'sfnt', upem: font.unitsPerEm || 1000, font, paths: new Map() });
       } catch (e) {
         this.fonts.set(key, { kind: 'missing', reason: `cannot parse font: ${(e as Error).message}` });
       }
@@ -105,20 +91,6 @@ export class FontStore {
     } else {
       this.fonts.set(key, res);
     }
-  }
-
-  private async loadFace(key: string, entry: SfntFont, data: Uint8Array): Promise<void> {
-    try {
-      const bytes = glyphIndexedSfnt(data, entry.font.numGlyphs);
-      const face = await new FontFace('RtexGlyphs' + ++this.nextFace, bytes as BufferSource).load();
-      if (this.fonts.get(key) !== entry) return;
-      document.fonts.add(face);
-      entry.face = face;
-    } catch {
-      // The browser can reject a font that opentype.js can draw. Keep its outline path.
-      return;
-    }
-    this.onLoaded();
   }
 
   get(desc: FontDesc): LoadedFont | undefined {
@@ -221,9 +193,7 @@ export function inexactReason(dl: DisplayList, fonts: FontStore, images: ImageSt
         const f = desc && fonts.get(desc);
         if (!f) return 'fonts are loading';
         if (f.kind === 'missing') return f.reason;
-        const index = it[3] as number | null;
-        if (hasNativeGlyph(f, index ?? 0)) continue;
-        if (!fonts.glyph(f, index, it[2] as number)) return `a glyph is missing from ${desc.psname ?? desc.name ?? 'a font'}`;
+        if (!fonts.glyph(f, it[3] as number | null, it[2] as number)) return `a glyph is missing from ${desc.psname ?? desc.name ?? 'a font'}`;
       } else if (it[0] === 'i') {
         const info = imageInfo(dl, it[1] as number);
         const im = info && images.get(info.file);
@@ -270,21 +240,6 @@ export class Painter {
           if (!desc) break;
           const size = desc.size ?? 655360;
           const f = this.fonts.get(desc);
-          const stretch = (1 + (ef ?? 0) / 1_000_000) * ((desc.extend || 1000) / 1000);
-          const shear = (desc.slant ?? 0) / 1000;
-          // Rasterize at the on-screen size, retaining LuaTeX's glyph index, origin and transforms.
-          const glyphId = index ?? 0;
-          if (hasNativeGlyph(f, glyphId) && size > 0) {
-            const px = size * Math.hypot(this.base[0], this.base[1]);
-            const unit = size / px;
-            const m = mul(mul(this.base, this.cur), [unit * stretch, 0, -unit * shear, unit, x + dx, y + dy]);
-            ctx.setTransform(...m);
-            ctx.fillStyle = this.color;
-            ctx.textAlign = 'left';
-            ctx.font = px + 'px ' + f.face.family;
-            ctx.fillText(String.fromCodePoint(FIRST_GLYPH_CHAR + glyphId - 1), 0, 0);
-            break;
-          }
           const path = f ? this.fonts.glyph(f, index, char) : null;
           ctx.fillStyle = this.color;
           if (!f || f.kind === 'missing' || !path) {
@@ -298,8 +253,9 @@ export class Painter {
             break;
           }
           const s = size / f.upem;
-          let hx = stretch;
-          let slant = shear;
+          const extendRaw = desc.extend ?? 0;
+          let hx = (1 + (ef ?? 0) / 1_000_000) * (extendRaw ? extendRaw / 1000 : 1);
+          let slant = (desc.slant ?? 0) / 1000;
           if (f.kind === 'type1') {
             if (f.extend) hx *= f.extend;
             if (f.slant && !slant) slant = f.slant;
