@@ -421,7 +421,7 @@ async function renderPage(n: number): Promise<void> {
   const old = el.querySelector('canvas')!;
   const canvas = !usePdf && old.width === w && old.height === h ? old : document.createElement('canvas');
   if (canvas !== old) [canvas.width, canvas.height] = [w, h];
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { alpha: false })!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, w, h);
@@ -840,7 +840,7 @@ function applyConfig(m: Extract<HostToWebview, { type: 'config' }>): void {
 }
 applyConfig({ type: 'config', follow: boot.follow, invert: boot.invert });
 
-images.onLoaded = () => markDirty(model.pages.keys());
+fonts.onLoaded = images.onLoaded = () => markDirty(model.pages.keys());
 
 // ---------------------------------------------------------------------------------------------
 // Host messages

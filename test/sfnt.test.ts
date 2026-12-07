@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { standaloneSfnt } from '../src/sfnt';
+import { FIRST_GLYPH_CHAR, glyphIndexedSfnt, standaloneSfnt } from '../src/sfnt';
 import { ResourceLoader } from '../src/resources';
 import { fontKey } from '../src/fontKey';
 import type { DisplayList, FontDesc } from '../src/protocol';
@@ -107,4 +107,22 @@ test('resource loader accepts TTC/OTC, caches each face separately, and reports 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('browser character map addresses shaped glyph IDs, including glyphs with no source character', () => {
+  const glyph = (name: string, width: number, unicode?: number) =>
+    new opentype.Glyph({ name, unicode, advanceWidth: width, path: new opentype.Path() });
+  const source = new Uint8Array(new opentype.Font({
+    familyName: 'Ligatures', styleName: 'Regular', unitsPerEm: 1000, ascender: 800, descender: -200,
+    glyphs: [glyph('.notdef', 500), glyph('f', 300, 102), glyph('f_f', 570)],
+  }).toArrayBuffer());
+  const original = source.slice();
+  const browser = opentype.parse(glyphIndexedSfnt(source, 3).buffer);
+  for (const [id, width] of [[1, 300], [2, 570]]) {
+    const privateChar = String.fromCodePoint(FIRST_GLYPH_CHAR + id - 1);
+    assert.equal(browser.charToGlyphIndex(privateChar), id);
+    assert.equal(browser.glyphs.get(id).advanceWidth, width);
+  }
+  assert.equal(browser.charToGlyphIndex('f'), 0);
+  assert.deepEqual(source, original, 'the source font still supplies the outline fallback');
 });
