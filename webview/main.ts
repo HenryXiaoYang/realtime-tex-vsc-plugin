@@ -248,6 +248,20 @@ const observer = new IntersectionObserver(
   { root: viewport, rootMargin: '100% 0px' },
 );
 
+// Flex centering and a fractional display scale can snap the two edges of a page
+// to a different width than round(pageWidth * zoom * DPR). Match the backing
+// bitmap to the browser's actual device pixels so it is never stretched to fit.
+const pagePixels = new WeakMap<Element, ResizeObserverSize>();
+const pageResize = new ResizeObserver((entries) => {
+  for (const entry of entries) {
+    const size = entry.devicePixelContentBoxSize?.[0];
+    if (!size || !size.inlineSize || !size.blockSize) continue;
+    pagePixels.set(entry.target, size);
+    dirty.add(Number((entry.target as HTMLElement).dataset.page));
+  }
+  scheduleRender();
+});
+
 function pageEls(): HTMLElement[] {
   return Array.from(pagesEl.children) as HTMLElement[];
 }
@@ -283,10 +297,12 @@ function layoutPages(): void {
     el.title = '';
     pagesEl.appendChild(el);
     observer.observe(el);
+    pageResize.observe(el, { box: 'device-pixel-content-box' });
   }
   for (let i = pagesEl.children.length - 1; i >= model.pagesTotal; i--) {
     const el = pagesEl.children.item(i) as HTMLElement;
     observer.unobserve(el);
+    pageResize.unobserve(el);
     el.remove();
     visible.delete(i + 1);
     linkOverlay.dropPage(i + 1);
@@ -408,9 +424,9 @@ async function renderPage(n: number): Promise<void> {
   renderToken.set(n, token);
   const k = cssScale();
   const dpr = window.devicePixelRatio || 1;
-  const [wSp, hSp] = pageSizeSp(n);
-  const w = Math.max(1, Math.round(wSp * k * dpr));
-  const h = Math.max(1, Math.round(hSp * k * dpr));
+  const size = pagePixels.get(el);
+  const w = size?.inlineSize ?? Math.max(1, Math.round(el.clientWidth * dpr));
+  const h = size?.blockSize ?? Math.max(1, Math.round(el.clientHeight * dpr));
   const hidden = model.hiddenLines(n);
   const lines = pu.dl.lines.filter((_, i) => !hidden.has(i));
   const reason = pu.exact ? inexactReason(pu.dl, fonts, images, lines) : 'contains material the live renderer cannot draw (e.g. TikZ)';
@@ -421,11 +437,12 @@ async function renderPage(n: number): Promise<void> {
   const old = el.querySelector('canvas')!;
   const canvas = !usePdf && old.width === w && old.height === h ? old : document.createElement('canvas');
   if (canvas !== old) [canvas.width, canvas.height] = [w, h];
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { alpha: false })!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, w, h);
-  const base: Mat = [k * dpr, 0, 0, k * dpr, 0, 0];
+  // Map the same CSS coordinates used by the caret and hit testing into this bitmap.
+  const base: Mat = [k * w / el.clientWidth, 0, 0, k * h / el.clientHeight, 0, 0];
   const doc = pdfDoc;
   const drawDisplayList = () => {
     const p = new Painter(ctx, base, fonts, images);
@@ -840,7 +857,7 @@ function applyConfig(m: Extract<HostToWebview, { type: 'config' }>): void {
 }
 applyConfig({ type: 'config', follow: boot.follow, invert: boot.invert });
 
-images.onLoaded = () => markDirty(model.pages.keys());
+fonts.onLoaded = images.onLoaded = () => markDirty(model.pages.keys());
 
 // ---------------------------------------------------------------------------------------------
 // Host messages
@@ -930,6 +947,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       setHasDocument(false);
       linkOverlay.reset();
       model.clear();
+      pageResize.disconnect();
       for (const el of pageEls()) observer.unobserve(el);
       pagesEl.innerHTML = '';
       visible.clear();
