@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sharper text in the preview: OpenType and TrueType glyphs are drawn by the browser's own text renderer at their on-screen size (still at the glyphs and positions TeX chose), and each page's canvas matches the device pixels it is shown on, so it is no longer stretched by a pixel at fractional display scales. Thanks to @yimchn (#49).
+
 ## 0.0.7
 
 - A live compile that fails while you type (a half-typed `\frac`) keeps the paragraph's last good result on screen instead of blanking it; the error still shows in the Problems panel and the status bar. Thanks to @dfshfghj (#43, #44).
