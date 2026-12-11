@@ -6,14 +6,23 @@ import { pdfContentBox } from './links';
 import { pdfWords } from './pdfText';
 
 let workerReady: Promise<void> | undefined;
+let worker: pdfjs.PDFWorker | undefined;
 
 /** pdf.js runs its parser in a worker; webviews cannot start workers from resource URLs, so
- * the worker module is fetched and started from a blob URL. */
+ * the worker module is fetched and started from a blob URL.
+ *
+ * Every document is opened with this one `PDFWorker` passed explicitly. With only
+ * `GlobalWorkerOptions.workerPort` set, pdf.js gives each document the shared worker as its
+ * own, and destroying any document (the previous layout's PDF, a rasterized PDF image) destroys
+ * that worker: a document opened meanwhile fails with "PDFWorker.fromPort - the worker is being
+ * destroyed" or "Worker was destroyed", and degraded pages stay drawn from their display list
+ * until the next layout brings a PDF. A worker passed in `getDocument({ worker })` is never
+ * destroyed with a document. */
 export function initPdfWorker(workerUrl: string): Promise<void> {
   workerReady ??= (async () => {
     const code = await (await fetch(workerUrl)).text();
     const blob = new Blob([code], { type: 'text/javascript' });
-    pdfjs.GlobalWorkerOptions.workerPort = new Worker(URL.createObjectURL(blob), { type: 'module' });
+    worker = pdfjs.PDFWorker.fromPort({ port: new Worker(URL.createObjectURL(blob), { type: 'module' }) }) as pdfjs.PDFWorker;
   })();
   return workerReady;
 }
@@ -23,7 +32,7 @@ export type PdfDoc = pdfjs.PDFDocumentProxy;
 export async function openPdf(data: Uint8Array): Promise<PdfDoc> {
   await workerReady;
   // pdf.js transfers the buffer to the worker: hand it a copy
-  return pdfjs.getDocument({ data: data.slice(), isEvalSupported: false, disableFontFace: false }).promise;
+  return pdfjs.getDocument({ data: data.slice(), worker, isEvalSupported: false, disableFontFace: false }).promise;
 }
 
 /** Render page `n` (1-based) into `ctx`, scaled to `width`×`height` device pixels. The rotated
