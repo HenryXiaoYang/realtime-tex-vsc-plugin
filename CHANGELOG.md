@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Sharper text in the preview: OpenType and TrueType glyphs are drawn by the browser's own text renderer at their on-screen size (still at the glyphs and positions TeX chose), and each page's canvas matches the device pixels it is shown on, so it is no longer stretched by a pixel at fractional display scales. Thanks to @yimchn (#49).
+- Pages drawn from the PDF (TikZ, todonotes and other content the live renderer cannot draw) no longer stay "approximate" until Recompile after the preview starts a session: closing one PDF no longer shuts down the PDF reader that the next PDF needs. Thanks to @Steve-Li-1998 (#52).
+- Cursor sync reaches a breakable box (tcolorbox) that is split over pages. Needs the next rtex release (#51, reported by @PengLeyi).
 
 ## 0.0.7
 
