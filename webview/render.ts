@@ -162,6 +162,8 @@ export type LoadedImage = { kind: 'bitmap'; image: CanvasImageSource } | { kind:
 
 export class ImageStore {
   private images = new Map<string, LoadedImage>();
+  /** The newest `add` of each file: an older one that finishes decoding later is dropped. */
+  private newest = new Map<string, ImageResource>();
   onLoaded: () => void = () => undefined;
 
   constructor(private readonly renderPdfImage: (data: Uint8Array, page: number) => Promise<CanvasImageSource>) {}
@@ -175,16 +177,20 @@ export class ImageStore {
   }
 
   add(file: string, res: ImageResource, page = 1): void {
+    this.newest.set(file, res);
     if (res.kind === 'missing') {
       this.images.set(file, res);
       return;
     }
-    this.images.set(file, { kind: 'pending' });
+    // an overwritten image stays on screen until its new content is decoded
+    if (this.images.get(file)?.kind !== 'bitmap') this.images.set(file, { kind: 'pending' });
     const done = (image: CanvasImageSource) => {
+      if (this.newest.get(file) !== res) return;
       this.images.set(file, { kind: 'bitmap', image });
       this.onLoaded();
     };
     const fail = (e: unknown) => {
+      if (this.newest.get(file) !== res) return;
       this.images.set(file, { kind: 'missing', reason: String(e) });
       this.onLoaded();
     };

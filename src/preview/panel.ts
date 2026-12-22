@@ -34,7 +34,8 @@ export class PreviewPanel implements vscode.Disposable {
   private sessionSubs: vscode.Disposable[] = [];
   private disposables: vscode.Disposable[] = [];
   private sentFonts = new Set<string>();
-  private sentImages = new Set<string>();
+  /** Images the webview has, with the version of the file each was read from. */
+  private sentImages = new Map<string, string>();
   /** Serializes page/overlay messages so an incremental layout keeps its pages_changed order. */
   private readonly queue = new SerialQueue((e) => this.logPreviewError(e));
   /** Link extraction and the monotonic display version of this panel. */
@@ -253,7 +254,12 @@ export class PreviewPanel implements vscode.Disposable {
     const dls = snapshot.full
       ? [...snapshot.pages.map((p) => p.dl), ...snapshot.overlays.map((o) => o.dl)]
       : snapshot.pages.map((p) => p.dl);
-    const needPdf = await this.needsPdf(s, dls, snapshot.pdfFallback || snapshot.pages.some((p) => !p.exact), epoch);
+    const missing = await this.sendResources(s, dls, epoch);
+    const replaced = await this.resendChangedImages(s, epoch);
+    // an image the preview cannot draw (.eps) is on a page drawn from the PDF, and may have
+    // changed there without the page being in `pages_changed`
+    const undrawn = [...this.missing].some((k) => k.startsWith('image:'));
+    const needPdf = snapshot.pdfFallback || snapshot.pages.some((p) => !p.exact) || missing || replaced || undrawn;
     // An attach/reset while fonts or the PDF were loading makes the whole layout stale; the
     // controller drops it without posting, and its resources must not leak into the new session.
     if (!this.isCurrent(s, epoch) || !needPdf) return null;
@@ -269,12 +275,19 @@ export class PreviewPanel implements vscode.Disposable {
     }
   }
 
-  /** Send missing fonts/images; true when some page will need the PDF instead. */
-  private async needsPdf(s: Session, dls: DisplayList[], degraded: boolean, epoch: number): Promise<boolean> {
-    const missing = await this.sendResources(s, dls, epoch);
-    return degraded || missing;
+  /** Send images again whose files were overwritten; true when there were any. A page whose
+   * image kept its size is not in `pages_changed`, so this looks at every image sent, and pages
+   * drawn from the PDF need the new one. */
+  private async resendChangedImages(s: Session, epoch: number): Promise<boolean> {
+    const images = await this.host.resources(s).changedImages(this.sentImages, s.imageDirs);
+    if (!this.isCurrent(s, epoch)) return false;
+    const found = [...images].filter(([, im]) => im.version !== undefined);
+    for (const [k, im] of found) this.sentImages.set(k, im.version!);
+    if (found.length) this.postFor(s, { type: 'resources', fonts: [], images: found.map(([k, im]) => [k, im.res]) }, epoch);
+    return found.length > 0;
   }
 
+  /** Send missing fonts/images; true when some page will need the PDF instead. */
   private async sendResources(s: Session, dls: DisplayList[], epoch: number): Promise<boolean> {
     const loader = this.host.resources(s);
     const [fonts, images] = await Promise.all([loader.fontsFor(dls, this.sentFonts), loader.imagesFor(dls, this.sentImages, s.imageDirs)]);
@@ -288,18 +301,18 @@ export class PreviewPanel implements vscode.Disposable {
         this.host.log.appendLine(`[fonts] ${k}: ${f.reason}`);
       }
     }
-    for (const [k, im] of images) {
-      if (im.kind === 'missing') {
+    for (const [k, { res, version }] of images) {
+      if (res.kind === 'missing') {
         // not marked as sent: the next display list that uses it looks again, so an image the
         // engine writes later (or that is added to the project) is drawn once it exists
-        if (!this.missing.has(`image:${k}`)) this.host.log.appendLine(`[images] ${im.reason}`);
+        if (!this.missing.has(`image:${k}`)) this.host.log.appendLine(`[images] ${res.reason}`);
         this.missing.add(`image:${k}`);
       } else {
-        this.sentImages.add(k);
+        this.sentImages.set(k, version ?? '');
         this.missing.delete(`image:${k}`);
       }
     }
-    if (fonts.size || images.size) this.postFor(s, { type: 'resources', fonts: [...fonts], images: [...images] }, epoch);
+    if (fonts.size || images.size) this.postFor(s, { type: 'resources', fonts: [...fonts], images: [...images].map(([k, im]) => [k, im.res]) }, epoch);
     // fonts or images this preview cannot draw make the PDF necessary
     return dls.some(
       (dl) =>

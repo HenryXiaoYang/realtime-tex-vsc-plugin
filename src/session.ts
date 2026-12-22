@@ -440,7 +440,7 @@ export class Session implements vscode.Disposable {
       const file = uri.fsPath;
       if (file.startsWith(this.buildDir) || /[\\/](build|\.git|node_modules)[\\/]/.test(path.relative(this.projectRoot, file))) return;
       if ((await fs.stat(file).catch(() => undefined))?.isDirectory()) return;
-      if (/\.(aux|log|pdf|synctex\.gz|fls|fdb_latexmk|out|toc|bbl|blg|bcf|run\.xml)$/i.test(file)) return;
+      if (/\.(aux|log|synctex\.gz|fls|fdb_latexmk|out|toc|bbl|blg|bcf|run\.xml)$/i.test(file)) return;
       const rel = path.relative(this.projectRoot, file).split(path.sep).join('/');
       const open = vscode.workspace.textDocuments.find((d) => d.fileName === file);
       if (/\.tex$/i.test(file)) {
@@ -460,11 +460,27 @@ export class Session implements vscode.Disposable {
       }
       // inputs of the document (bibliographies, images, packages): recompile (debounced).
       // Anything else — e.g. another LaTeX tool's output next to the source — is ignored.
-      if (!isDocumentInput(file)) return;
+      if (!this.isDocumentInput(file)) return;
       clearTimeout(timer);
       timer = setTimeout(() => this.recompile(), 400);
     };
     this.watchers.push(w, w.onDidChange(changed), w.onDidCreate(changed), w.onDidDelete(changed));
+  }
+
+  /** Whether a changed file can affect the compiled document. A PDF the pages do not show is
+   * another tool's output when it is named like the main file or a .tex file next to it. The
+   * full compile itself writes `-converted-to.pdf` (epstopdf), from an .eps that is watched. */
+  private isDocumentInput(file: string): boolean {
+    if (!INPUT_EXTS.test(file)) return false;
+    if (!/\.pdf$/i.test(file)) return true;
+    if (/-converted-to\.pdf$/i.test(file)) return false;
+    for (const { dl } of this.model.pages.values()) {
+      for (const info of Object.values(dl.images_info ?? {})) {
+        if (info.file && path.relative(path.resolve(this.projectRoot, info.file), file) === '') return true;
+      }
+    }
+    const stem = file.slice(0, -4);
+    return path.basename(stem) !== path.basename(this.mainRel, path.extname(this.mainRel)) && !existsSync(`${stem}.tex`);
   }
 
   private disposeWatchers(): void {
@@ -941,14 +957,6 @@ export class Session implements vscode.Disposable {
 }
 
 const INPUT_EXTS = /\.(bib|sty|cls|bst|bbx|cbx|lbx|cfg|def|clo|ldf|png|jpe?g|gif|eps|pdf|svg|csv|dat|lua)$/i;
-
-/** Whether a changed file can affect the compiled document. A PDF with the same name as a
- * .tex file next to it is another tool's output, not an \includegraphics input. */
-function isDocumentInput(file: string): boolean {
-  if (!INPUT_EXTS.test(file)) return false;
-  if (/\.pdf$/i.test(file) && existsSync(file.replace(/\.pdf$/i, '.tex'))) return false;
-  return true;
-}
 
 function documentLength(doc: vscode.TextDocument): number {
   const last = doc.lineAt(doc.lineCount - 1);
