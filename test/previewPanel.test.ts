@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import Module from 'node:module';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import type { FontResource, ImageResource } from '../src/fontKey';
 import type { HostToWebview } from '../src/messages';
 import { LayoutLinkController, SerialQueue, type LayoutSnapshot } from '../src/preview/layoutLinks';
 import type { DisplayList } from '../src/protocol';
+import type { FoundImage } from '../src/resources';
 import type { Session, SessionOutput } from '../src/session';
 
 // The bundled production panel requires vscode, which is only available in the extension
@@ -24,7 +28,7 @@ try {
 interface PanelProbe {
   queue: SerialQueue;
   sentFonts: Set<string>;
-  sentImages: Set<string>;
+  sentImages: Map<string, string>;
   missing: Set<string>;
   onOutput(s: Session, output: SessionOutput): void;
   resetPreview(): void;
@@ -72,7 +76,7 @@ for (const output of [paragraph, layout]) {
     });
     Object.assign(panel, {
       session, queue, links, disposed: false, ready: true, attachmentEpoch: 0,
-      sentFonts: new Set<string>(), sentImages: new Set<string>(), missing: new Set<string>(),
+      sentFonts: new Set<string>(), sentImages: new Map<string, string>(), missing: new Set<string>(),
       panel: { webview: { postMessage(message: HostToWebview) { messages.push(message); } } },
       host: {
         log: { appendLine(message: string) { logs.push(message); } },
@@ -84,8 +88,9 @@ for (const output of [paragraph, layout]) {
               await release.promise;
               return new Map([['old-font', { kind: 'missing', reason: 'old font' }]]);
             },
-            async imagesFor(): Promise<Map<string, ImageResource>> {
-              return oldRequest ? new Map([['old-image', { kind: 'missing', reason: 'old image' }]]) : new Map();
+            changedImages: async () => new Map(),
+            async imagesFor(): Promise<Map<string, FoundImage>> {
+              return oldRequest ? new Map([['old-image', { res: { kind: 'missing', reason: 'old image' } }]]) : new Map();
             },
           };
         },
@@ -126,20 +131,20 @@ test('a missing image is looked up again by the next update that uses it', async
   let exists = false;
   Object.assign(panel, {
     session, queue, disposed: false, ready: true, attachmentEpoch: 0,
-    sentFonts: new Set<string>(), sentImages: new Set<string>(), missing: new Set<string>(),
+    sentFonts: new Set<string>(), sentImages: new Map<string, string>(), missing: new Set<string>(),
     panel: { webview: { postMessage() {} } },
     host: {
       log: { appendLine(message: string) { logs.push(message); } },
       resources() {
         return {
           async fontsFor(): Promise<Map<string, FontResource>> { return new Map(); },
-          async imagesFor(dls: readonly DisplayList[], have: ReadonlySet<string>): Promise<Map<string, ImageResource>> {
+          async imagesFor(dls: readonly DisplayList[], have: ReadonlyMap<string, string>): Promise<Map<string, FoundImage>> {
             const want = dls.flatMap((d) => Object.values(d.images_info ?? {}).map((i) => i.file)).filter((f) => !have.has(f));
             asked.push(want);
             const res: ImageResource = exists
               ? { kind: 'pdf', mime: 'application/pdf', data: new Uint8Array() }
               : { kind: 'missing', reason: `image not found: ${file}` };
-            return new Map(want.map((f) => [f, res]));
+            return new Map(want.map((f) => [f, { res, version: '1' }]));
           },
         };
       },
@@ -159,8 +164,49 @@ test('a missing image is looked up again by the next update that uses it', async
   assert.equal(panel.sentImages.size, 0);
   exists = true;
   await update();
-  assert.deepEqual([...panel.sentImages], [file]);
+  assert.deepEqual([...panel.sentImages.keys()], [file]);
   assert.equal(panel.missing.size, 0);
   await update();
   assert.deepEqual(asked.at(-1), [], 'not asked again once found');
+});
+
+test('an overwritten image is sent again, with the PDF, by a layout that changed no page', async () => {
+  const file = 'img/fig.pdf';
+  const dir = await mkdtemp(path.join(tmpdir(), 'rtex-panel-'));
+  try {
+    const pdfPath = path.join(dir, 'layout-2.pdf');
+    await writeFile(pdfPath, '%PDF-1.4\n%%EOF\n');
+    const messages: HostToWebview[] = [];
+    const session = { imageDirs: { project: '', outputs: [] } } as unknown as Session;
+    const panel = Object.create(PreviewPanel.prototype) as PanelProbe;
+    let version = '1';
+    const image = (): FoundImage => ({ res: { kind: 'pdf', mime: 'application/pdf', data: new Uint8Array([Number(version)]) }, version });
+    Object.assign(panel, {
+      session, disposed: false, ready: true, attachmentEpoch: 0,
+      sentFonts: new Set<string>(), sentImages: new Map([[file, '1']]), missing: new Set<string>(),
+      panel: { webview: { postMessage(message: HostToWebview) { messages.push(message); } } },
+      host: {
+        log: { appendLine() {} },
+        resources: () => ({
+          fontsFor: async () => new Map(),
+          imagesFor: async () => new Map(),
+          changedImages: async (have: ReadonlyMap<string, string>) => new Map(have.get(file) === version ? [] : [[file, image()]]),
+        }),
+      },
+    });
+    const snapshot: LayoutSnapshot<Session> = {
+      context: session, engineVersion: 2, pdfPath, pages: [], pagesTotal: 1, placements: [], overlays: [],
+      keepFromRevision: null, full: false, pdfFallback: false,
+    };
+    assert.equal(await panel.prepareLayout(snapshot), null);
+    assert.deepEqual(messages, []);
+    version = '2';
+    assert.ok(await panel.prepareLayout(snapshot), 'pages drawn from the PDF need the new one');
+    assert.deepEqual(messages, [{ type: 'resources', fonts: [], images: [[file, image().res]] }]);
+    assert.equal(panel.sentImages.get(file), '2');
+    assert.equal(await panel.prepareLayout(snapshot), null, 'sent once');
+    assert.equal(messages.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

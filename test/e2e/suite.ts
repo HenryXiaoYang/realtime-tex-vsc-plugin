@@ -12,7 +12,7 @@ import { glyphTextOf, unitRows, unitRowsAcross } from '../../src/glyphMap';
 import { pdfContentBox } from '../../webview/links';
 import { pdfWords } from '../../webview/pdfText';
 import type { PreviewModel } from '../../webview/model';
-import type { PdfWord } from '../../src/messages';
+import type { HostToWebview, PdfWord } from '../../src/messages';
 import { clickEveryWord, stressDoc } from './stress';
 import { runTask, sq } from '../../src/setup';
 
@@ -60,6 +60,24 @@ async function pdfPagesText(extPath: string, pdf: string, model: PreviewModel, p
   }
   await doc.destroy();
   return out;
+}
+
+/** A PDF figure: a 200×100 rectangle in `rgb`. */
+function rectanglePdf(rgb: string): Buffer {
+  const draw = `${rgb} rg 0 0 200 100 re f`;
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Resources<<>>/Contents 4 0 R>>',
+    `<</Length ${draw.length}>>\nstream\n${draw}\nendstream`,
+  ];
+  let out = '%PDF-1.4\n';
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  objects.forEach((o, i) => {
+    xref += `${String(out.length).padStart(10, '0')} 00000 n \n`;
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  return Buffer.from(`${out}${xref}trailer<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF\n`);
 }
 
 export async function run(): Promise<void> {
@@ -408,6 +426,49 @@ ${eq('&=')}^2 \\
     api.panel()!.panel.dispose();
     await waitFor('the engine to stop', () => !sm.running, 10000);
     step(`math symbols map both ways across ${new Set(unit.pages).size} page(s) (${checked} symbols)`);
+  }
+
+  // 8e. a figure another program overwrites in place is drawn again without an edit (#55): on a
+  // page drawn from the display list, and on one drawn from the PDF, whose layout is unchanged
+  {
+    const figDir = path.join(folder, 'figure');
+    const fig = vscode.Uri.file(path.join(figDir, 'img', 'fig.pdf'));
+    await vscode.workspace.fs.writeFile(fig, rectanglePdf('1 0 0'));
+    const file = path.join(figDir, 'figure.tex');
+    const graphic = '\\includegraphics[width=0.6\\textwidth]{img/fig.pdf}\n';
+    await vscode.workspace.fs.writeFile(
+      vscode.Uri.file(file),
+      Buffer.from(`\\documentclass{article}\n\\usepackage{graphicx,tikz}\n\\begin{document}\nA figure.\n\n${graphic}\\newpage\n\\tikz\\draw (0,0) circle (1);\n\n${graphic}\\end{document}\n`),
+    );
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file), vscode.ViewColumn.One);
+    await vscode.commands.executeCommand('realtimeTex.openPreview');
+    await waitFor('a session for figure.tex', () => api.session()?.mainFile === file, 10000);
+    const sf = api.session()!;
+    await waitFor('its first layout', () => sf.status.phase === 'live' && sf.model.hasLayout, 120000);
+    await waitFor('the layout to settle', () => sf.status.convergence?.state === 'Converged' && !sf.status.pending, 120000);
+    await sleep(1500);
+    await screenshot('8e-figure-before.png');
+    // what the preview is sent from here on
+    const panel = api.panel() as unknown as { post(m: HostToWebview): void };
+    const post = panel.post.bind(panel);
+    let image: Uint8Array | undefined;
+    let pdf = false;
+    panel.post = (m) => {
+      if (m.type === 'resources') for (const [f, r] of m.images) if (f === 'img/fig.pdf' && r.kind === 'pdf') image = r.data;
+      if (m.type === 'layout' && m.pdf) pdf = true;
+      post(m);
+    };
+    const blue = rectanglePdf('0 0 1');
+    await vscode.workspace.fs.writeFile(fig, blue);
+    await waitFor('the new figure in the preview', () => image !== undefined && Buffer.from(image).equals(blue) && pdf, 60000);
+    await sleep(1500);
+    await screenshot('8e-figure-after.png');
+    await api.panel()!.panel.webview.postMessage({ type: 'reveal', page: 2, x: 0, y: 0, force: true });
+    await sleep(1500);
+    await screenshot('8e-figure-after-page-2.png');
+    api.panel()!.panel.dispose();
+    await waitFor('the engine to stop', () => !sf.running, 10000);
+    step('an overwritten figure is drawn again without an edit');
   }
 
   // 9. a document whose first compile fails explains why instead of waiting forever

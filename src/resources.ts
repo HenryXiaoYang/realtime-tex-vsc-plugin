@@ -31,6 +31,27 @@ async function newestFirst(paths: readonly string[]): Promise<string[]> {
   return found.filter((f) => f !== undefined).sort((a, b) => b.t - a.t).map((f) => f.p);
 }
 
+async function imageCandidates(file: string, dirs: ImageDirs): Promise<string[]> {
+  if (path.isAbsolute(file)) return [file];
+  return [path.join(dirs.project, file), ...(await newestFirst(dirs.outputs.map((d) => path.join(d, file))))];
+}
+
+/** Changes when the file is overwritten; undefined when there is no such file. */
+async function fileVersion(file: string): Promise<string | undefined> {
+  try {
+    const st = await fs.stat(file);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An image as the webview gets it, and the version of the file it was read from. */
+export interface FoundImage {
+  res: ImageResource;
+  version?: string;
+}
+
 export class ResourceLoader {
   private glyphs?: Promise<GlyphList>;
   private kpseCache = new Map<string, Promise<string | undefined>>();
@@ -69,7 +90,7 @@ export class ResourceLoader {
 
   /** Image files referenced by `dls` (images_info) that are not in `have`, keyed by file name.
    * A relative name is looked up in `dirs` (see `ImageDirs`). */
-  async imagesFor(dls: readonly DisplayList[], have: ReadonlySet<string>, dirs: ImageDirs): Promise<Map<string, ImageResource>> {
+  async imagesFor(dls: readonly DisplayList[], have: ReadonlyMap<string, string>, dirs: ImageDirs): Promise<Map<string, FoundImage>> {
     const want = new Set<string>();
     for (const dl of dls) {
       for (const info of Object.values(dl.images_info ?? {})) {
@@ -77,8 +98,27 @@ export class ResourceLoader {
         if (info.file && !info.cached_picture && !have.has(info.file)) want.add(info.file);
       }
     }
-    const out = new Map<string, ImageResource>();
-    await Promise.all([...want].map(async (f) => out.set(f, await this.image(f, dirs))));
+    return this.images(want, dirs);
+  }
+
+  /** The images of `have` (file name → version) whose file was overwritten since. One that is
+   * gone is left out: a program that replaces a file may delete it first. */
+  async changedImages(have: ReadonlyMap<string, string>, dirs: ImageDirs): Promise<Map<string, FoundImage>> {
+    const changed: string[] = [];
+    await Promise.all([...have].map(async ([f, version]) => {
+      for (const c of await imageCandidates(f, dirs)) {
+        const now = await fileVersion(c);
+        if (now === undefined) continue;
+        if (now !== version) changed.push(f);
+        return;
+      }
+    }));
+    return this.images(changed, dirs);
+  }
+
+  private async images(files: Iterable<string>, dirs: ImageDirs): Promise<Map<string, FoundImage>> {
+    const out = new Map<string, FoundImage>();
+    await Promise.all([...files].map(async (f) => out.set(f, await this.image(f, dirs))));
     return out;
   }
 
@@ -137,21 +177,22 @@ export class ResourceLoader {
     return { kind: 'type1', upem, glyphs, text, slant: entry?.slant, extend: entry?.extend };
   }
 
-  private async image(file: string, dirs: ImageDirs): Promise<ImageResource> {
-    const candidates = path.isAbsolute(file) ? [file] : [path.join(dirs.project, file), ...(await newestFirst(dirs.outputs.map((d) => path.join(d, file))))];
-    for (const c of candidates) {
+  private async image(file: string, dirs: ImageDirs): Promise<FoundImage> {
+    for (const c of await imageCandidates(file, dirs)) {
       try {
+        // before the read: a write in between makes the next check load it again
+        const version = await fileVersion(c);
         const data = new Uint8Array(await fs.readFile(c));
         const ext = path.extname(c).toLowerCase();
-        if (ext === '.pdf') return { kind: 'pdf', mime: 'application/pdf', data };
+        if (ext === '.pdf') return { res: { kind: 'pdf', mime: 'application/pdf', data }, version };
         const mime = ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : '';
-        if (!mime) return { kind: 'missing', reason: `unsupported image format ${ext}` };
-        return { kind: 'bitmap', mime, data };
+        if (!mime) return { res: { kind: 'missing', reason: `unsupported image format ${ext}` } };
+        return { res: { kind: 'bitmap', mime, data }, version };
       } catch {
         /* next */
       }
     }
-    return { kind: 'missing', reason: `image not found: ${file}` };
+    return { res: { kind: 'missing', reason: `image not found: ${file}` } };
   }
 
   private async map(): Promise<Map<string, MapEntry>> {

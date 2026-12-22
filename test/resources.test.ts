@@ -33,11 +33,11 @@ test('a relative image is looked up in the project, then in the newest output di
     const dirs = { project, outputs: [serve, pass0, pass1] };
     const got = await loader.imagesFor(
       [withImage('mermaid/rtex-serve-g1-mermaid-1.pdf'), withImage('mermaid/main-mermaid-1.pdf'), withImage('figure.png'), withImage('gone.png')],
-      new Set(),
+      new Map(),
       dirs,
     );
     const text = (f: string) => {
-      const r = got.get(f);
+      const r = got.get(f)?.res;
       return r && r.kind !== 'missing' ? new TextDecoder().decode(r.data) : r?.kind;
     };
     assert.equal(text('mermaid/rtex-serve-g1-mermaid-1.pdf'), '%PDF live');
@@ -45,9 +45,32 @@ test('a relative image is looked up in the project, then in the newest output di
     assert.equal(text('figure.png'), 'project png', 'the project wins');
     assert.equal(text('gone.png'), 'missing');
     // only the project: the engines' output is not found
-    const projectOnly = await loader.imagesFor([withImage('mermaid/main-mermaid-1.pdf')], new Set(), { project, outputs: [] });
-    assert.equal(projectOnly.get('mermaid/main-mermaid-1.pdf')?.kind, 'missing');
+    const projectOnly = await loader.imagesFor([withImage('mermaid/main-mermaid-1.pdf')], new Map(), { project, outputs: [] });
+    assert.equal(projectOnly.get('mermaid/main-mermaid-1.pdf')?.res.kind, 'missing');
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('an image is read again once its file is overwritten, and kept while the file is gone', async () => {
+  const project = await mkdtemp(path.join(tmpdir(), 'rtex-images-'));
+  try {
+    const dirs = { project, outputs: [] };
+    const fig = path.join(project, 'img', 'fig.pdf');
+    await put(fig, '%PDF one', 100);
+    await put(path.join(project, 'same.png'), 'png', 100);
+    const loader = new ResourceLoader(process.env);
+    const first = await loader.imagesFor([withImage('img/fig.pdf'), withImage('same.png')], new Map(), dirs);
+    const have = new Map([...first].map(([f, im]) => [f, im.version!]));
+    assert.equal((await loader.changedImages(have, dirs)).size, 0);
+    await put(fig, '%PDF two', 200);
+    const changed = await loader.changedImages(have, dirs);
+    assert.deepEqual([...changed.keys()], ['img/fig.pdf']);
+    const { res } = changed.get('img/fig.pdf')!;
+    assert.equal(res.kind === 'pdf' && new TextDecoder().decode(res.data), '%PDF two');
+    await rm(fig);
+    assert.equal((await loader.changedImages(have, dirs)).size, 0, 'deleted before it is written again');
+  } finally {
+    await rm(project, { recursive: true, force: true });
   }
 });
