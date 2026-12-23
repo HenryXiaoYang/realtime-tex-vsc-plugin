@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DisplayList, Line } from '../src/protocol';
-import { glyphText, readingOrder, words } from '../webview/textLayer';
+import { glyphText, readingOrder, sharedWords, words } from '../webview/textLayer';
 
 const PT = 65536;
 const size = 10 * PT;
@@ -75,4 +75,15 @@ test('live rows take the place of the lines they replace', () => {
     words(readingOrder([a, c], [b])).map((w) => w.text),
     ['a', 'b', 'c'],
   );
+});
+
+test('an edited line shares the words before and after it', () => {
+  const page = (mid: string) => words(['one two', mid, 'one two'].map((t, i) => ({ dl, line: line(t, (100 + 12 * i) * PT), dx: 0, dy: 0 })));
+  const a = page('red green blue');
+  assert.deepEqual(sharedWords(a, page('red grey blue')), [3, 2]); // a shorter word moves the ones after it
+  assert.deepEqual(sharedWords(a, page('red')), [2, 2]); // now the last of its line
+  assert.deepEqual(sharedWords(a, page('red green blue')), [a.length, 0]);
+  assert.deepEqual(sharedWords([], a), [0, 0]);
+  const same = words([1, 2, 3].map(() => ({ dl, line: line('x', 0), dx: 0, dy: 0 })));
+  assert.deepEqual(sharedWords(same, same.slice(1)), [2, 0]); // no word counted twice
 });

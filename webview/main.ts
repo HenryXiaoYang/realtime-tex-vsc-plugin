@@ -1,5 +1,5 @@
 // The live preview webview: toolbar, guided state screens, lazily rendered pages.
-import { readingOrder, words, type Word } from './textLayer';
+import { readingOrder, sharedWords, words, type Word } from './textLayer';
 import type { Action, HostToWebview, PillKind, ScreenKind, WebviewToHost } from '../src/messages';
 import { SP_PER_BP, type PageUpdate } from '../src/protocol';
 import {
@@ -337,7 +337,9 @@ function releasePage(n: number): void {
   const canvas = el.querySelector('canvas')!;
   canvas.width = canvas.height = 0;
   if (backdrop) backdrop.width = backdrop.height = 0;
-  el.querySelector('.text-layer')!.replaceChildren();
+  const layer = el.querySelector('.text-layer')!;
+  layer.replaceChildren();
+  layerWords.delete(layer);
   dirty.add(n);
 }
 
@@ -561,13 +563,20 @@ const PT = 65536;
 
 let measure: CanvasRenderingContext2D | undefined;
 
-/** Fill `layer` with spans for `ws` at `k` CSS px per sp. */
-function renderTextLayer(layer: HTMLElement, ws: readonly Word[], k: number): void {
+/** What each text layer holds, and at what scale. */
+const layerWords = new WeakMap<Element, { ws: readonly Word[]; k: number }>();
+
+/** Fill `layer` with spans for `all` at `k` CSS px per sp. Only the words that changed get new
+ * nodes: a live edit keeps the rest of the page, and a selection in it. */
+function renderTextLayer(layer: HTMLElement, all: readonly Word[], k: number): void {
   measure ??= document.createElement('canvas').getContext('2d')!;
+  const ws = all.filter((w) => w.size * k >= 1);
+  const old = layerWords.get(layer);
+  layerWords.set(layer, { ws, k });
+  const [head, tail] = old?.k === k ? sharedWords(old.ws, ws) : [0, 0];
   const frag = document.createDocumentFragment();
-  for (const w of ws) {
+  for (const w of ws.slice(head, ws.length - tail)) {
     const px = w.size * k;
-    if (px < 1) continue;
     const span = document.createElement('span');
     span.textContent = w.text;
     span.style.left = `${w.x * k}px`;
@@ -579,9 +588,13 @@ function renderTextLayer(layer: HTMLElement, ws: readonly Word[], k: number): vo
     frag.appendChild(span);
     if (w.eol) frag.appendChild(document.createElement('br'));
   }
-  layer.replaceChildren(frag);
+  const nodes = (list: readonly Word[]) => list.length + list.filter((w) => w.eol).length;
+  const changed = document.createRange();
+  changed.setStart(layer, nodes(ws.slice(0, head)));
+  changed.setEnd(layer, layer.childNodes.length - nodes(ws.slice(ws.length - tail)));
+  changed.deleteContents();
+  changed.insertNode(frag);
 }
-
 
 /** Device-pixel rectangle of an sp rectangle under the page's base matrix (scale only). */
 function deviceRect(base: Mat, r: Rect): [number, number, number, number] {

@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- Serve the repository root after npm run build and open this page in Chromium; the result is
      shown in the tab title. A live edit must draw only its own units and still show the same
-     pixels as a full draw. -->
+     pixels as a full draw, and must keep the text layer of the rest of the page. -->
 <meta charset="utf-8">
 <link rel="stylesheet" href="../../media/preview.css">
 <script id="rtex-boot" type="application/json">
@@ -58,11 +58,14 @@
     const k = c.width / 597;
     return [...c.getContext('2d').getImageData(x * k, y * k, 1, 1).data].join();
   };
+  const layerText = () => [...document.querySelectorAll('.text-layer span')].map((s) => s.textContent).join('');
 
   try {
     await import('../../dist/webview.js');
     await resources([['a.png', await png('#f00')]]);
     await send(layout(1, [['r', 72 * sp, 500 * sp, 50 * sp, 50 * sp]], null));
+    const kept = [...document.querySelectorAll('.text-layer span')].find((s) => s.textContent.startsWith('second'));
+    getSelection().selectAllChildren(kept);
     await edit('the first txt');
     glyphs = 0;
     await edit('the first test');
@@ -73,6 +76,8 @@
     await resources([['missing.eps', { kind: 'missing', reason: '' }]]);
     await edit('the first test');
     assert(glyphs === 12, `an edit next to a missing image drew ${glyphs}`);
+    assert(kept.isConnected && getSelection().toString().trim() === 'second', 'an edit replaced the text next to it');
+    assert(layerText() === 'the first testthe second text', `text layer: ${layerText()}`);
     await same('the first test', 'edit');
     await edit('short', 2);
     await same('the first test', 'two edited paragraphs');
@@ -92,6 +97,7 @@
     await same('the first text again', 'layout');
 
     await send({ type: 'dropOverlays' });
+    assert(layerText() === 'the first textthe second text', `text layer: ${layerText()}`);
     document.title = 'PASS';
   } catch (error) {
     document.title = 'FAIL: ' + error.message;
