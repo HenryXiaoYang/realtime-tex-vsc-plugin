@@ -6,6 +6,7 @@
 - Pages drawn from the PDF (TikZ, todonotes and other content the live renderer cannot draw) no longer stay "approximate" until Recompile after the preview starts a session: closing one PDF no longer shuts down the PDF reader that the next PDF needs. Thanks to @Steve-Li-1998 (#52).
 - Cursor sync reaches a breakable box (tcolorbox) that is split over pages. Needs the next rtex release (#51, reported by @PengLeyi).
 - A figure that another program overwrites in place (a `.pdf`, `.png` or `.jpg` exported again by MATLAB or Python) is drawn again by itself. Before, a changed `.pdf` started no compile, and even **Recompile** kept showing the old image (#55, reported by @EvanMa1).
+- Live edits on pages with TikZ and other PDF-drawn content show much sooner: the preview keeps the page's picture between edits and draws only the edited paragraph, instead of drawing the whole page again on every key.
 
 ## 0.0.7
 
