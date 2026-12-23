@@ -1,7 +1,7 @@
 // The live preview webview: toolbar, guided state screens, lazily rendered pages.
 import { readingOrder, words, type Word } from './textLayer';
 import type { Action, HostToWebview, PillKind, ScreenKind, WebviewToHost } from '../src/messages';
-import { SP_PER_BP } from '../src/protocol';
+import { SP_PER_BP, type PageUpdate } from '../src/protocol';
 import {
   LinkOverlay,
   targetPoint,
@@ -332,8 +332,11 @@ function releasePage(n: number): void {
   const el = pageEl(n);
   if (!el) return;
   renderToken.set(n, (renderToken.get(n) ?? 0) + 1); // a draw in flight must not swap its canvas in
+  const backdrop = backdrops.get(el)?.canvas;
+  backdrops.delete(el);
   const canvas = el.querySelector('canvas')!;
   canvas.width = canvas.height = 0;
+  if (backdrop) backdrop.width = backdrop.height = 0;
   el.querySelector('.text-layer')!.replaceChildren();
   dirty.add(n);
 }
@@ -416,6 +419,20 @@ function activateLink(el: HTMLElement): void {
   reveal(page, point?.x ?? 0, point?.y ?? 0, true, true);
 }
 
+/** A page with live units, as drawn without them: the next live edit puts these pixels back and
+ * draws only the units. Held by the page's element, so a removed page takes it along. */
+interface Backdrop {
+  pu: PageUpdate;
+  /** Everything else the pixels depend on: bitmap size, scale, `drawSources`, hidden lines. */
+  key: string;
+  canvas: HTMLCanvasElement;
+  reason: string | undefined;
+}
+const backdrops = new WeakMap<Element, Backdrop>();
+const isLive = (n: number) => model.hiddenLines(n).size > 0 || model.overlaysOn(n).length > 0;
+/** Counts changes of the fonts, the images and the PDF that pages are drawn from. */
+let drawSources = 0;
+
 async function renderPage(n: number): Promise<void> {
   const el = pageEl(n);
   const pu = model.pages.get(n);
@@ -429,20 +446,27 @@ async function renderPage(n: number): Promise<void> {
   const h = size?.blockSize ?? Math.max(1, Math.round(el.clientHeight * dpr));
   const hidden = model.hiddenLines(n);
   const lines = pu.dl.lines.filter((_, i) => !hidden.has(i));
-  const reason = pu.exact ? inexactReason(pu.dl, fonts, images, lines) : 'contains material the live renderer cannot draw (e.g. TikZ)';
+  const overlays = model.overlaysOn(n);
+  // Map the same CSS coordinates used by the caret and hit testing into this bitmap.
+  const base: Mat = [k * w / el.clientWidth, 0, 0, k * h / el.clientHeight, 0, 0];
+  const key = [w, h, base[0], base[3], drawSources, ...hidden].join();
+  let backdrop = backdrops.get(el);
+  if (!isLive(n) || backdrop?.pu !== pu || backdrop.key !== key) {
+    backdrops.delete(el);
+    backdrop = undefined;
+  }
+  const reason = backdrop ? backdrop.reason : pu.exact ? inexactReason(pu.dl, fonts, images, lines) : 'contains material the live renderer cannot draw (e.g. TikZ)';
   const usePdf = reason !== undefined && pdfDoc !== undefined && n <= pdfPages;
   // a PDF page renders asynchronously: draw it off-screen, then swap, so it does not flicker.
-  // A display list draws in this task, so it reuses the page's canvas (a fresh one per
-  // keystroke costs a full-page allocation)
+  // A display list or a backdrop draws in this task, so it reuses the page's canvas (a fresh one
+  // per keystroke costs a full-page allocation)
   const old = el.querySelector('canvas')!;
-  const canvas = !usePdf && old.width === w && old.height === h ? old : document.createElement('canvas');
+  const canvas = (!usePdf || backdrop) && old.width === w && old.height === h ? old : document.createElement('canvas');
   if (canvas !== old) [canvas.width, canvas.height] = [w, h];
   const ctx = canvas.getContext('2d', { alpha: false })!;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, w, h);
-  // Map the same CSS coordinates used by the caret and hit testing into this bitmap.
-  const base: Mat = [k * w / el.clientWidth, 0, 0, k * h / el.clientHeight, 0, 0];
   const doc = pdfDoc;
   const drawDisplayList = () => {
     const p = new Painter(ctx, base, fonts, images);
@@ -450,48 +474,50 @@ async function renderPage(n: number): Promise<void> {
     for (const line of lines) p.draw(pu.dl, line.items);
   };
   let pdfFailed = false;
-  const overlays = model.overlaysOn(n);
-  // cached TikZ pictures inside live units: their pixels as the page shows them, taken before
-  // anything is cleared and put back where the live rows place them. Only from the PDF of this
-  // page's current layout: an older PDF has other content at the picture's rectangle.
-  let pictureSnaps: { img: ImageData; dst: Rect }[] = [];
-  if (usePdf && doc) {
-    try {
-      await renderPdfPage(doc, n, ctx, w, h);
-    } catch (e) {
-      // a PDF problem shows the page's text (approximately) rather than a blank page
-      pdfFailed = true;
-      post({ type: 'log', message: `pdf page ${n}: ${String(e)}` });
+  if (backdrop) ctx.drawImage(backdrop.canvas, 0, 0);
+  else {
+    if (usePdf && doc) {
+      try {
+        await renderPdfPage(doc, n, ctx, w, h);
+      } catch (e) {
+        // a PDF problem shows the page's text (approximately) rather than a blank page
+        pdfFailed = true;
+        post({ type: 'log', message: `pdf page ${n}: ${String(e)}` });
+      }
+    } else drawDisplayList();
+    // also when a newer draw has started: with keys faster than pdf.js, none would ever finish
+    if (!pdfFailed && visible.has(n) && isLive(n)) {
+      const copy = document.createElement('canvas');
+      [copy.width, copy.height] = [w, h];
+      copy.getContext('2d')!.drawImage(canvas, 0, 0);
+      backdrops.set(el, (backdrop = { pu, key, canvas: copy, reason }));
     }
-    if (renderToken.get(n) !== token) return;
-    if (!pdfFailed && pdfSerialLoaded >= (pagePdfSerial.get(n) ?? 0)) {
-      pictureSnaps = overlays.flatMap(({ overlay, rows }) =>
-        cachedPictureMoves(pu.dl, rows, model.ownLines(n, overlay.parId)).flatMap(({ src, dst }) => {
-          const img = grabRect(ctx, base, src);
-          return img ? [{ img, dst }] : [];
-        }),
-      );
-    }
-    if (pdfFailed) {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, w, h);
-      drawDisplayList();
-    } else {
-      new Painter(ctx, base, fonts, images).clearLines(
-        pu.dl.lines.filter((_, i) => hidden.has(i)).map((line) => ({ line, dx: 0, dy: 0 })),
-        '#fff',
-      );
-    }
-  } else {
+  }
+  if (renderToken.get(n) !== token) return;
+  // cached TikZ pictures inside live units: the backdrop has their pixels, put where the live
+  // rows place them. Only from the PDF of this page's current layout: an older PDF has other
+  // content at the picture's rectangle.
+  let pictures: { src: Rect; dst: Rect }[] = [];
+  if (pdfFailed) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
     drawDisplayList();
+  } else if (usePdf) {
+    if (pdfSerialLoaded >= (pagePdfSerial.get(n) ?? 0)) {
+      pictures = overlays.flatMap(({ overlay, rows }) => cachedPictureMoves(pu.dl, rows, model.ownLines(n, overlay.parId)));
+    }
+    new Painter(ctx, base, fonts, images).clearLines(
+      pu.dl.lines.filter((_, i) => hidden.has(i)).map((line) => ({ line, dx: 0, dy: 0 })),
+      '#fff',
+    );
   }
   // live units: clear the bands their rows occupy now (they may reach into following material
   // until the next layout), put their cached pictures back, then draw their rows, so a picture
   // never covers live text and no clear erases a picture already placed
   const painters = overlays.map(() => new Painter(ctx, base, fonts, images));
   overlays.forEach(({ rows }, i) => painters[i].clearRects(rowBands(rows), '#fff'));
-  for (const { img, dst } of pictureSnaps) putRect(ctx, base, img, dst);
+  if (backdrop) for (const { src, dst } of pictures) copyRect(ctx, base, backdrop.canvas, src, dst);
   overlays.forEach(({ overlay, rows }, i) => {
     painters[i].draw(overlay.dl, overlay.dl.other ?? []);
     for (const r of rows) painters[i].draw(overlay.dl, r.line.items, r.dx, r.dy);
@@ -564,17 +590,12 @@ function deviceRect(base: Mat, r: Rect): [number, number, number, number] {
   return [x, y, Math.max(0, Math.round((r.x + r.w) * base[0] + base[4]) - x), Math.max(0, Math.round((r.y + r.h) * base[3] + base[5]) - y)];
 }
 
-/** The pixels of `r` (sp) on the canvas, or undefined when it is empty or off the canvas. */
-function grabRect(ctx: CanvasRenderingContext2D, base: Mat, r: Rect): ImageData | undefined {
-  const [x, y, w, h] = deviceRect(base, r);
-  if (w < 1 || h < 1 || x >= ctx.canvas.width || y >= ctx.canvas.height || x + w <= 0 || y + h <= 0) return undefined;
-  return ctx.getImageData(x, y, w, h);
-}
-
-/** Put pixels taken by grabRect at the top-left of `r` (sp); putImageData ignores the transform. */
-function putRect(ctx: CanvasRenderingContext2D, base: Mat, img: ImageData, r: Rect): void {
-  const [x, y] = deviceRect(base, r);
-  ctx.putImageData(img, x, y);
+/** Copy the device pixels of `src` (sp) on `from` to the top-left of `dst` (sp). */
+function copyRect(ctx: CanvasRenderingContext2D, base: Mat, from: HTMLCanvasElement, src: Rect, dst: Rect): void {
+  const [sx, sy, w, h] = deviceRect(base, src);
+  const [x, y] = deviceRect(base, dst);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (w && h) ctx.drawImage(from, sx, sy, w, h, x, y, w, h);
 }
 
 /** Rectangles [x0, y0, x1, y1] (sp) covering each overlay row and the gap above it. */
@@ -857,7 +878,10 @@ function applyConfig(m: Extract<HostToWebview, { type: 'config' }>): void {
 }
 applyConfig({ type: 'config', follow: boot.follow, invert: boot.invert });
 
-fonts.onLoaded = images.onLoaded = () => markDirty(model.pages.keys());
+fonts.onLoaded = images.onLoaded = () => {
+  drawSources++;
+  markDirty(model.pages.keys());
+};
 
 // ---------------------------------------------------------------------------------------------
 // Host messages
@@ -876,6 +900,8 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       showStatus(m.text, m.kind, m.tooltip);
       break;
     case 'resources':
+      // the host sends a missing image again with every edit that uses it
+      if (m.fonts.length || m.images.some(([file, res]) => res.kind !== 'missing' || images.get(file)?.kind !== 'missing')) drawSources++;
       for (const [key, res] of m.fonts) fonts.add(key, res);
       for (const [file, res] of m.images) images.add(file, res);
       break;
@@ -909,6 +935,7 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
             pdfDoc = doc;
             pdfPages = doc.numPages;
             pdfSerialLoaded = serial;
+            drawSources++;
             void old?.destroy();
             markDirty(model.pages.keys());
           },

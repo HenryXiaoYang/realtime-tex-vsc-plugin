@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- Serve the repository root after npm run build and open this page in Chromium; the result is
+     shown in the tab title. A live edit must draw only its own units and still show the same
+     pixels as a full draw. -->
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../media/preview.css">
+<script id="rtex-boot" type="application/json">
+{"workerUrl":"../../dist/pdf.worker.mjs","zoom":"100","follow":false,"invert":false}
+</script>
+<body>
+<script type="module">
+  window.acquireVsCodeApi = () => ({ getState() {}, setState() {}, postMessage() {} });
+  const sp = 65536;
+  const assert = (ok, what) => { if (!ok) throw Error(what); };
+  const send = async (m) => {
+    window.postMessage(m, '*');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  };
+  let glyphs = 0;
+  const fillText = CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText = function (...a) { glyphs++; return fillText.apply(this, a); };
+  const pixels = () => {
+    const c = document.querySelector('.page canvas');
+    return c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  };
+  const png = async (color) => {
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, c.width, c.height);
+    const blob = await new Promise((resolve) => c.toBlob(resolve));
+    return { kind: 'bitmap', mime: 'image/png', data: new Uint8Array(await blob.arrayBuffer()) };
+  };
+
+  const fonts = { 1: { id: 1, name: 'none', size: 10 * sp } };
+  const line = (text, y) => ({ x: 72 * sp, y: y * sp, w: 6 * text.length * sp, h: 7 * sp, d: 2 * sp,
+    items: [...text].flatMap((ch, i) => (ch === ' ' ? [] : [['g', 1, ch.charCodeAt(0), null, (72 + 6 * i) * sp, y * sp, 5 * sp, 0]])) });
+  const image = { x: 72 * sp, y: 400 * sp, w: 100 * sp, h: 100 * sp, d: 0, items: [['i', 1, 72 * sp, 300 * sp, 100 * sp, 100 * sp]] };
+  const placed = (y) => [{ page: 1, first_line: 1, last_line: 1, x: 72 * sp, xs: [72 * sp], baselines: [y * sp], approximate: false }];
+  const layout = (layoutVersion, other, keepFromRevision) => ({ type: 'layout', layoutVersion, pagesTotal: 1, keepFromRevision, pdf: null,
+    placements: [{ par_id: 1, fragments: placed(100) }, { par_id: 2, fragments: placed(120) }],
+    pages: [{ page: 1, exact: true, dl: { kind: 'page', fonts, flags: {}, images_info: { 1: { file: 'a.png' } }, other,
+      lines: [line('the first text', 100), line('the second text', 120), image], page_width: 597 * sp, page_height: 845 * sp } }] });
+  let revision = 0;
+  const edit = (text, parId = 1) => send({ type: 'paragraph', parId, revision: ++revision, fragments: placed(80 + 20 * parId),
+    dl: { kind: 'unit', fonts, flags: {}, other: [], lines: [line(text, 80 + 20 * parId)] } });
+  const resources = (images) => send({ type: 'resources', fonts: [], images });
+  /** The page must look as it does when nothing is reused. */
+  const same = async (text, what) => {
+    const got = pixels();
+    await resources([[`${++revision}.png`, { kind: 'missing', reason: '' }]]);
+    await edit(text);
+    const full = pixels();
+    assert(got.length === full.length && got.every((v, i) => v === full[i]), `${what}: not the pixels of a full draw`);
+  };
+  const at = (x, y) => {
+    const c = document.querySelector('.page canvas');
+    const k = c.width / 597;
+    return [...c.getContext('2d').getImageData(x * k, y * k, 1, 1).data].join();
+  };
+
+  try {
+    await import('../../dist/webview.js');
+    await resources([['a.png', await png('#f00')]]);
+    await send(layout(1, [['r', 72 * sp, 500 * sp, 50 * sp, 50 * sp]], null));
+    await edit('the first txt');
+    glyphs = 0;
+    await edit('the first test');
+    assert(glyphs === 12, `an edit of 12 glyphs drew ${glyphs}`);
+    await resources([['missing.eps', { kind: 'missing', reason: '' }]]);
+    await edit('the first text');
+    glyphs = 0;
+    await resources([['missing.eps', { kind: 'missing', reason: '' }]]);
+    await edit('the first test');
+    assert(glyphs === 12, `an edit next to a missing image drew ${glyphs}`);
+    await same('the first test', 'edit');
+    await edit('short', 2);
+    await same('the first test', 'two edited paragraphs');
+
+    await resources([['a.png', await png('#00f')]]);
+    assert(at(100, 350) === '0,0,255,255', 'an overwritten image kept its old pixels');
+    await edit('the first toast');
+    assert(at(100, 350) === '0,0,255,255', 'an edit brought an old image back');
+
+    document.getElementById('zoomIn').click();
+    await edit('the first test');
+    await same('the first test', 'zoom');
+
+    await send(layout(2, [['r', 72 * sp, 600 * sp, 50 * sp, 50 * sp]], 0));
+    await edit('the first text again');
+    assert(at(90, 525) === '255,255,255,255' && at(90, 625) === '0,0,0,255', 'an edit brought an old layout back');
+    await same('the first text again', 'layout');
+
+    await send({ type: 'dropOverlays' });
+    document.title = 'PASS';
+  } catch (error) {
+    document.title = 'FAIL: ' + error.message;
+  }
+</script>
