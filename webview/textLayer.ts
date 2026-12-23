@@ -110,6 +110,17 @@ export function words(rows: readonly TextRow[], textOf?: GlyphTextOf): Word[] {
   return out;
 }
 
+/** How many words `a` and `b` share at their start, and at their end after that. */
+export function sharedWords(a: readonly Word[], b: readonly Word[]): [number, number] {
+  const same = (p: Word, q: Word) => p.x === q.x && p.y === q.y && p.w === q.w && p.size === q.size && p.text === q.text && p.eol === q.eol;
+  const max = Math.min(a.length, b.length);
+  let head = 0;
+  while (head < max && same(a[head], b[head])) head++;
+  let tail = 0;
+  while (tail < max - head && same(a[a.length - 1 - tail], b[b.length - 1 - tail])) tail++;
+  return [head, tail];
+}
+
 /** Page lines in order, with each live row placed before the first page line below it. */
 export function readingOrder(page: TextRow[], live: TextRow[]): TextRow[] {
   const pending = [...live].sort((a, b) => a.line.y + a.dy - (b.line.y + b.dy));

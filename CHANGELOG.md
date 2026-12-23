@@ -7,6 +7,7 @@
 - Cursor sync reaches a breakable box (tcolorbox) that is split over pages. Needs the next rtex release (#51, reported by @PengLeyi).
 - A figure that another program overwrites in place (a `.pdf`, `.png` or `.jpg` exported again by MATLAB or Python) is drawn again by itself. Before, a changed `.pdf` started no compile, and even **Recompile** kept showing the old image (#55, reported by @EvanMa1).
 - Live edits on pages with TikZ and other PDF-drawn content show much sooner: the preview keeps the page's picture between edits and draws only the edited paragraph, instead of drawing the whole page again on every key.
+- Selected text in the preview stays selected while you edit another paragraph: a live edit updates only the changed words of the selectable text instead of the whole page's.
 
 ## 0.0.7
 
