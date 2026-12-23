@@ -37,10 +37,14 @@
     items: [...text].flatMap((ch, i) => (ch === ' ' ? [] : [['g', 1, ch.charCodeAt(0), null, (72 + 6 * i) * sp, y * sp, 5 * sp, 0]])) });
   const image = { x: 72 * sp, y: 400 * sp, w: 100 * sp, h: 100 * sp, d: 0, items: [['i', 1, 72 * sp, 300 * sp, 100 * sp, 100 * sp]] };
   const placed = (y) => [{ page: 1, first_line: 1, last_line: 1, x: 72 * sp, xs: [72 * sp], baselines: [y * sp], approximate: false }];
-  const layout = (layoutVersion, other, keepFromRevision) => ({ type: 'layout', layoutVersion, pagesTotal: 1, keepFromRevision, pdf: null,
-    placements: [{ par_id: 1, fragments: placed(100) }, { par_id: 2, fragments: placed(120) }],
-    pages: [{ page: 1, exact: true, dl: { kind: 'page', fonts, flags: {}, images_info: { 1: { file: 'a.png' } }, other,
-      lines: [line('the first text', 100), line('the second text', 120), image], page_width: 597 * sp, page_height: 845 * sp } }] });
+  const layout = (layoutVersion, other, keepFromRevision) => {
+    const dl = { kind: 'page', fonts, flags: {}, images_info: { 1: { file: 'a.png' } }, other,
+      lines: [line('the first text', 100), line('the second text', 120), image], page_width: 597 * sp, page_height: 845 * sp };
+    const data = new TextEncoder().encode(JSON.stringify(dl));
+    return { type: 'layout', layoutVersion, pagesTotal: 1, keepFromRevision, pdf: null,
+      placements: [{ par_id: 1, fragments: placed(100) }, { par_id: 2, fragments: placed(120) }],
+      pages: [{ pages: [{ page: 1, exact: true, width: dl.page_width, height: dl.page_height, length: data.length }], data }] };
+  };
   let revision = 0;
   const edit = (text, parId = 1) => send({ type: 'paragraph', parId, revision: ++revision, fragments: placed(80 + 20 * parId),
     dl: { kind: 'unit', fonts, flags: {}, other: [], lines: [line(text, 80 + 20 * parId)] } });

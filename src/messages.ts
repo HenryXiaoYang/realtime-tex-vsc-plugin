@@ -1,6 +1,7 @@
 // Messages between the extension host and the preview webview.
 import type { FontResource, ImageResource } from './fontKey';
-import type { DisplayList, Fragment, PageUpdate, PdfLink, Placement } from './protocol';
+import type { PackedPages } from './pages';
+import type { DisplayList, Fragment, PdfLink, Placement } from './protocol';
 
 export type ScreenKind = 'starting' | 'compiling' | 'error' | 'noMain' | 'notInstalled' | 'stopped' | 'unsupported';
 
@@ -19,7 +20,7 @@ export type HostToWebview =
   | { type: 'status'; text: string; kind: PillKind; tooltip: string }
   | {
       type: 'layout';
-      pages: PageUpdate[];
+      pages: PackedPages[];
       pagesTotal: number;
       placements: Placement[];
       keepFromRevision: number | null;

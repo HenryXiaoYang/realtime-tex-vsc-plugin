@@ -1,6 +1,7 @@
 // The live preview webview: toolbar, guided state screens, lazily rendered pages.
 import { readingOrder, sharedWords, words, type Word } from './textLayer';
 import type { Action, HostToWebview, PillKind, ScreenKind, WebviewToHost } from '../src/messages';
+import { unpackPages } from '../src/pages';
 import { SP_PER_BP, type PageUpdate } from '../src/protocol';
 import {
   LinkOverlay,
@@ -152,7 +153,7 @@ const PX_PER_BP = 96 / 72;
 
 function maxPageWidth(): number {
   let w = 0;
-  for (const p of model.pages.values()) w = Math.max(w, p.dl.page_width ?? 0);
+  for (const p of model.pages.values()) w = Math.max(w, p.width ?? 0);
   return w || 597.5 * SP_PER_BP; // A4
 }
 
@@ -273,7 +274,7 @@ function pageEl(n: number): HTMLElement | undefined {
 
 function pageSizeSp(n: number): [number, number] {
   const p = model.pages.get(n) ?? model.pages.get(1) ?? [...model.pages.values()][0];
-  return [p?.dl.page_width ?? 597.5 * SP_PER_BP, p?.dl.page_height ?? 845 * SP_PER_BP];
+  return [p?.width ?? 597.5 * SP_PER_BP, p?.height ?? 845 * SP_PER_BP];
 }
 
 /** Geometry for the link overlay of page `n`, read only when that page is drawn. */
@@ -923,14 +924,15 @@ window.addEventListener('message', (ev: MessageEvent<HostToWebview>) => {
       // Links of the previous full compile must not stay clickable at other coordinates.
       // A new display version clears them; the matching links message rebuilds the visible ones.
       linkOverlay.beginLayout(m.layoutVersion);
+      const pages = unpackPages(m.pages, (message) => post({ type: 'error', message }));
       const dirtyPages = model.applyLayout({
-        pages: m.pages,
+        pages,
         pagesTotal: m.pagesTotal,
         placements: m.placements,
         keepFromRevision: m.keepFromRevision,
       });
       navigationHistory.prune(model.pagesTotal);
-      for (const p of m.pages) {
+      for (const p of pages) {
         pagePdfSerial.set(p.page, m.pdf ? pdfSerial + 1 : Infinity);
         // The canvas is replaced by the render scheduled below; until then the old draw mode
         // says nothing about the new page content.

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
+import type { HostPage } from '../src/pages';
 import type { DisplayList, PdfLink, Placement } from '../src/protocol';
 import {
   captureSnapshot,
@@ -92,8 +93,8 @@ function dl(page: number, exact = true): DisplayList {
   };
 }
 
-function page(pageNumber: number, exact = true) {
-  return { page: pageNumber, exact, hash: pageNumber, dl: dl(pageNumber, exact) };
+function page(pageNumber: number, exact = true): HostPage {
+  return { page: pageNumber, exact, hash: pageNumber, dl: dl(pageNumber, exact), fonts: {}, json: new Uint8Array() };
 }
 
 const placement = (parId: number, pageNumber: number): Placement => ({
@@ -362,7 +363,7 @@ test('dispose releases the extractor and drops everything still in flight', asyn
 });
 
 test('replay snapshot is frozen before later model changes', () => {
-  const model = new PreviewModel();
+  const model = new PreviewModel<HostPage>();
   model.applyLayout({
     pages: [page(1), page(2, false)],
     pagesTotal: 2,
@@ -396,7 +397,7 @@ test('replay snapshot is frozen before later model changes', () => {
   assert.deepEqual(snapshot.overlays[0].fragments, oldFragments, 'overlay fragments were copied');
   assert.equal(snapshot.overlays[0].revision, 5);
 
-  const empty = new PreviewModel();
+  const empty = new PreviewModel<HostPage>();
   assert.equal(captureSnapshot(empty, 0, '', null), undefined);
 });
 

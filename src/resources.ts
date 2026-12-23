@@ -65,7 +65,7 @@ export class ResourceLoader {
   ) {}
 
   /** Font resources needed by `dls` that are not in `have`, keyed by fontKey. */
-  async fontsFor(dls: readonly DisplayList[], have: ReadonlySet<string>): Promise<Map<string, FontResource>> {
+  async fontsFor(dls: readonly Pick<DisplayList, 'fonts'>[], have: ReadonlySet<string>): Promise<Map<string, FontResource>> {
     const want = new Map<string, FontDesc>();
     for (const dl of dls) {
       for (const desc of Object.values(dl.fonts ?? {})) {
@@ -90,7 +90,7 @@ export class ResourceLoader {
 
   /** Image files referenced by `dls` (images_info) that are not in `have`, keyed by file name.
    * A relative name is looked up in `dirs` (see `ImageDirs`). */
-  async imagesFor(dls: readonly DisplayList[], have: ReadonlyMap<string, string>, dirs: ImageDirs): Promise<Map<string, FoundImage>> {
+  async imagesFor(dls: readonly Pick<DisplayList, 'images_info'>[], have: ReadonlyMap<string, string>, dirs: ImageDirs): Promise<Map<string, FoundImage>> {
     const want = new Set<string>();
     for (const dl of dls) {
       for (const info of Object.values(dl.images_info ?? {})) {

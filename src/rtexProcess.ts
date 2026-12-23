@@ -3,6 +3,7 @@
 import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import * as readline from 'readline';
+import { parseMessage } from './pages';
 import type { Command, Reply, RtexEvent } from './protocol';
 
 export interface RtexProcessOptions {
@@ -121,7 +122,7 @@ export class RtexProcess extends EventEmitter {
     if (!line.trim()) return;
     let msg: Record<string, unknown>;
     try {
-      msg = JSON.parse(line);
+      msg = parseMessage(line, (message) => this.emit('stderr', message));
     } catch {
       this.emit('stderr', `unparsable output: ${line.slice(0, 200)}`);
       return;

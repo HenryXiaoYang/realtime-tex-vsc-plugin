@@ -1,6 +1,8 @@
 // Types of the `rtex serve` JSON-lines protocol (realtime-tex crates/rtex-cli/src/serve.rs and
 // crates/rtex-core/src/session.rs). Display lists use the JSON mirror of docs/DISPLAY_LIST.md.
 
+import type { HostPage } from './pages';
+
 export type Sp = number;
 
 export interface Versions {
@@ -92,6 +94,9 @@ export interface PageUpdate {
   page: number;
   exact: boolean;
   hash: number;
+  width?: Sp;
+  height?: Sp;
+  /** Decoded when it is first read (see pages.ts). */
   dl: DisplayList;
 }
 
@@ -175,7 +180,7 @@ export interface LayoutUpdateEvent {
   compile: CompileStatus;
   convergence: Convergence;
   passes: number;
-  pages_changed: PageUpdate[];
+  pages_changed: HostPage[];
   pages_total: number;
   placements: Placement[];
   eligible_paragraphs: number[];

@@ -32,8 +32,10 @@
     const sp = 65536;
     const dl = { kind: 'page', fonts: {}, flags: {}, lines: [], other: [['r', sp, sp, sp, sp]],
       page_width: Math.round(597.51 * sp), page_height: Math.round(845.05 * sp) };
+    const data = new TextEncoder().encode(JSON.stringify(dl));
+    const pages = [{ page: 1, exact: true, width: dl.page_width, height: dl.page_height, length: data.length }];
     const layout = { type: 'layout', layoutVersion: 1, pagesTotal: 1, placements: [],
-      keepFromRevision: null, pages: [{ page: 1, exact: true, dl }] };
+      keepFromRevision: null, pages: [{ pages, data }] };
     for (let cycle = 0; cycle < 2; cycle++) {
       window.postMessage(layout, '*');
       while (!document.querySelector('.page canvas')) await frame();
