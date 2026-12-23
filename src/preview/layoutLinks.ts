@@ -3,7 +3,8 @@
 // be tested directly with fake queues, extractors and sessions.
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import type { DisplayList, Fragment, PageUpdate, PdfLink, Placement } from '../protocol';
+import type { HostPage } from '../pages';
+import type { DisplayList, Fragment, PdfLink, Placement } from '../protocol';
 
 /** One rtex layout's PDF: copies per layout are immutable; `bg/<jobname>.pdf` is only a moving
  * alias and must never be used for pages or links. */
@@ -63,7 +64,7 @@ export interface LayoutSnapshot<T = unknown> {
   engineVersion: number;
   /** Immutable `bg/layout-<version>.pdf`; never the moving `bg/<jobname>.pdf` alias. */
   pdfPath: string;
-  pages: PageUpdate[];
+  pages: HostPage[];
   pagesTotal: number;
   placements: Placement[];
   overlays: OverlaySnapshot[];
@@ -78,7 +79,7 @@ export interface LayoutSnapshot<T = unknown> {
 /** The parts of PreviewModel a snapshot reads. */
 export interface SnapshotSource {
   readonly hasLayout: boolean;
-  readonly pages: ReadonlyMap<number, PageUpdate>;
+  readonly pages: ReadonlyMap<number, HostPage>;
   readonly pagesTotal: number;
   readonly placements: ReadonlyMap<number, readonly Fragment[]>;
   readonly overlays: ReadonlyMap<number, { parId: number; dl: DisplayList; fragments: readonly Fragment[]; revision: number }>;
@@ -118,7 +119,7 @@ export function captureSnapshot<T>(model: SnapshotSource, engineVersion: number,
 /** The layout message the panel posts to the webview. `layoutVersion` is the panel's display
  * serial, not rtex's version (which may restart at 1 when the engine restarts). */
 export interface LayoutMessage {
-  pages: PageUpdate[];
+  pages: HostPage[];
   pagesTotal: number;
   placements: Placement[];
   keepFromRevision: number | null;

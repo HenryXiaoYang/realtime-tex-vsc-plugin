@@ -21,8 +21,8 @@ export interface PageOverlay {
   rows: OverlayRow[];
 }
 
-export interface LayoutInput {
-  pages: PageUpdate[];
+export interface LayoutInput<P extends PageUpdate = PageUpdate> {
+  pages: P[];
   pagesTotal: number;
   placements: Placement[];
   /** Keep overlays with revision >= this (the layout is stale since it); null drops them all. */
@@ -31,8 +31,8 @@ export interface LayoutInput {
 
 const MATCH_TOLERANCE = 64; // sp
 
-export class PreviewModel {
-  readonly pages = new Map<number, PageUpdate>();
+export class PreviewModel<P extends PageUpdate = PageUpdate> {
+  readonly pages = new Map<number, P>();
   pagesTotal = 0;
   /** Layout placements per unit. */
   readonly placements = new Map<number, Fragment[]>();
@@ -44,7 +44,7 @@ export class PreviewModel {
   }
 
   /** Install a background layout. Returns the pages whose drawing changed. */
-  applyLayout(input: LayoutInput): Set<number> {
+  applyLayout(input: LayoutInput<P>): Set<number> {
     const dirty = new Set<number>();
     for (const ov of this.overlays.values()) for (const f of ov.fragments) dirty.add(f.page);
     for (const p of input.pages) {

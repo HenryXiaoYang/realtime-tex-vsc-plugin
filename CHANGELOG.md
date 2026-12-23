@@ -8,6 +8,7 @@
 - A figure that another program overwrites in place (a `.pdf`, `.png` or `.jpg` exported again by MATLAB or Python) is drawn again by itself. Before, a changed `.pdf` started no compile, and even **Recompile** kept showing the old image (#55, reported by @EvanMa1).
 - Live edits on pages with TikZ and other PDF-drawn content show much sooner: the preview keeps the page's picture between edits and draws only the edited paragraph, instead of drawing the whole page again on every key.
 - Selected text in the preview stays selected while you edit another paragraph: a live edit updates only the changed words of the selectable text instead of the whole page's.
+- A new layout of a long document reaches the preview faster, and VS Code no longer stalls on it: pages are sent as bytes and decoded when they are drawn, instead of all at once (37 MB for a 300-page book). The extension also needs less memory.
 
 ## 0.0.7
 

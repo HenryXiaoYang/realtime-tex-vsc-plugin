@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type { FontResource, ImageResource } from '../src/fontKey';
 import type { HostToWebview } from '../src/messages';
+import { packPages } from '../src/pages';
 import { LayoutLinkController, SerialQueue, type LayoutSnapshot } from '../src/preview/layoutLinks';
 import type { DisplayList } from '../src/protocol';
 import type { FoundImage } from '../src/resources';
@@ -50,7 +51,7 @@ const paragraph: SessionOutput = { kind: 'paragraph', ev: {
 } };
 const layout: SessionOutput = { kind: 'layout', pdfPath: 'unused.pdf', keepFromRevision: null, ev: {
   event: 'LayoutUpdate', versions, compile: { state: 'Ok' }, convergence: { state: 'Converged' }, passes: 1,
-  pages_changed: [{ page: 1, exact: true, hash: 1, dl }], pages_total: 1, placements: [],
+  pages_changed: [{ page: 1, exact: true, hash: 1, dl, fonts: {}, json: new Uint8Array() }], pages_total: 1, placements: [],
   eligible_paragraphs: [], pdf_fallback: null, wall_ms: 0,
 } };
 
@@ -71,7 +72,7 @@ for (const output of [paragraph, layout]) {
       cancel() {}, dispose() {},
     }, {
       prepare: (snapshot: LayoutSnapshot<Session>) => panel.prepareLayout(snapshot),
-      layout: (message) => messages.push({ type: 'layout', ...message }),
+      layout: (message) => messages.push({ type: 'layout', ...message, pages: packPages(message.pages) }),
       overlays() {}, links() { assert.fail('unexpected links'); }, log: (m) => logs.push(m),
     });
     Object.assign(panel, {

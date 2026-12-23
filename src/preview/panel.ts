@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { cfg } from '../config';
 import { fontKey } from '../fontKey';
 import type { HostToWebview, WebviewToHost } from '../messages';
+import { packPages } from '../pages';
 import { PdfLinkExtractor, safeLinkUrl } from '../pdfLinks';
 import type { DisplayList } from '../protocol';
 import { ResourceLoader } from '../resources';
@@ -72,7 +73,7 @@ export class PreviewPanel implements vscode.Disposable {
   ) {
     this.links = new LayoutLinkController<Session>(this.queue, new PdfLinkExtractor(), {
       prepare: (snapshot) => this.prepareLayout(snapshot),
-      layout: (message) => this.post({ type: 'layout', ...message }),
+      layout: (message) => this.post({ type: 'layout', ...message, pages: packPages(message.pages) }),
       overlays: (snapshot) => this.postReplayOverlays(snapshot),
       links: (links, layoutVersion) => this.post({ type: 'links', links, layoutVersion }),
       log: (message) => this.host.log.appendLine(`[links] ${message}`),
@@ -251,10 +252,7 @@ export class PreviewPanel implements vscode.Disposable {
     const s = snapshot.context;
     const epoch = this.attachmentEpoch;
     if (!this.isCurrent(s, epoch)) return null;
-    const dls = snapshot.full
-      ? [...snapshot.pages.map((p) => p.dl), ...snapshot.overlays.map((o) => o.dl)]
-      : snapshot.pages.map((p) => p.dl);
-    const missing = await this.sendResources(s, dls, epoch);
+    const missing = await this.sendResources(s, [...snapshot.pages, ...snapshot.overlays.map((o) => o.dl)], epoch);
     const replaced = await this.resendChangedImages(s, epoch);
     // an image the preview cannot draw (.eps) is on a page drawn from the PDF, and may have
     // changed there without the page being in `pages_changed`
@@ -288,7 +286,7 @@ export class PreviewPanel implements vscode.Disposable {
   }
 
   /** Send missing fonts/images; true when some page will need the PDF instead. */
-  private async sendResources(s: Session, dls: DisplayList[], epoch: number): Promise<boolean> {
+  private async sendResources(s: Session, dls: Pick<DisplayList, 'fonts' | 'images_info'>[], epoch: number): Promise<boolean> {
     const loader = this.host.resources(s);
     const [fonts, images] = await Promise.all([loader.fontsFor(dls, this.sentFonts), loader.imagesFor(dls, this.sentImages, s.imageDirs)]);
     // A reset or session switch while a font/image was loading must not change bookkeeping

@@ -12,6 +12,7 @@ import type { LiveMark } from './liveMarks';
 import type { ImageDirs } from './resources';
 import type { GlyphTextOf } from '../webview/textLayer';
 import type { Action, PdfWord, ScreenKind } from './messages';
+import type { HostPage } from './pages';
 import type {
   Diagnostic as RtexDiagnostic,
   EditResult,
@@ -63,7 +64,7 @@ export class Session implements vscode.Disposable {
   /** Its name, for titles and messages. */
   readonly name: string;
   /** Pages, placements and overlays (same rules as the webview; used to replay and to sync). */
-  readonly model = new PreviewModel();
+  readonly model = new PreviewModel<HostPage>();
   /** rtex layout version of the pages in `model`; 0 before the first layout. */
   layoutVersion = 0;
   /** Immutable PDF snapshot of that layout (`bg/layout-<version>.pdf`); links and fallback
@@ -474,8 +475,8 @@ export class Session implements vscode.Disposable {
     if (!INPUT_EXTS.test(file)) return false;
     if (!/\.pdf$/i.test(file)) return true;
     if (/-converted-to\.pdf$/i.test(file)) return false;
-    for (const { dl } of this.model.pages.values()) {
-      for (const info of Object.values(dl.images_info ?? {})) {
+    for (const { images_info } of this.model.pages.values()) {
+      for (const info of Object.values(images_info ?? {})) {
         if (info.file && path.relative(path.resolve(this.projectRoot, info.file), file) === '') return true;
       }
     }
